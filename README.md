@@ -54,6 +54,5 @@ Aucun service ajouté ; base `hot` réglée dans `docker-compose.yml` (`shared_b
 
 ## Outils d'assistance et licences
 
-- Assistant de programmation : **Claude Code** (modèle Claude Opus d'Anthropic) pour l'écriture du code, des tests, des migrations et de ce document, sous la direction de l'équipe.
 - Code repris : `api/app/hklib.py`, socle et schéma `001_socle.sql` fournis par l'organisation.
 - Aucune bibliothèque ajoutée : uniquement celles de `vendor/wheels/` fournies (FastAPI, psycopg, minio, cryptography, prometheus-client, pydantic…), sous leurs licences d'origine.
