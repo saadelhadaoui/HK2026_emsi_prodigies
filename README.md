@@ -1,5 +1,19 @@
 # Équipe emsi-prodigies — Chronique de confiance
 
+**Des logs de sécurité inaltérables — et pourtant effaçables.** Ingestion signée et protégée par preuve de travail, chaîne de garde Merkle, archives WORM répliquées sur trois nœuds qui se réparent seules, enquête sous double approbation et crypto-effacement. Hors ligne, dans 4 vCPU et 6 Gio.
+
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
+![TimescaleDB](https://img.shields.io/badge/TimescaleDB-PostgreSQL_16-336791?logo=postgresql&logoColor=white)
+![MinIO](https://img.shields.io/badge/MinIO-WORM_×_3-C72E49?logo=minio&logoColor=white)
+![Prometheus](https://img.shields.io/badge/Prometheus-E6522C?logo=prometheus&logoColor=white)
+![Grafana](https://img.shields.io/badge/Grafana-12-F46800?logo=grafana&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker_Compose-hors_ligne-2496ED?logo=docker&logoColor=white)
+
+<p align="center">
+  <a href="docs/grafana/01-war-room.png"><img src="docs/grafana/01-war-room.png" alt="War Room Grafana : performance, preuve de travail, intégrité, réplication, accès forensiques" width="100%"></a>
+  <br><sub><b>War Room</b> — les 5 zones en direct : débit et latence, preuve de travail (6 → 8 bits pendant la rafale), intégrité et chaîne de garde, réplication N1/N2/N3, accès forensiques et audit.</sub>
+</p>
+
 ## Démarrer, arrêter, repartir de zéro
 
 ```bash
@@ -18,6 +32,55 @@ docker run --rm --network hk2026-emsi-prodigies_data --env-file .env -e HK_TEST_
   -v "$PWD/api:/srv/api:ro,z" -w /srv/api hk2026-emsi-prodigies/api:local \
   python -m unittest discover -s tests -p "test_[aifs]*.py"
 ```
+
+## Tableaux de bord Grafana
+
+Captures du 14/12/2026, fenêtre 20:33 → 20:42 UTC, sur notre poste : lots fautifs du kit, inondation d'environ 32 000 évts/s, rafale de 80 lots (difficulté PoW 6 → 8 bits), suite de tests (octets altérés, accès forensiques, effacement), N2 arrêtée 25 s, puis charge régulière à 2 500 évts/s. Cliquer sur une image l'ouvre en taille réelle.
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/grafana/02-synthese.png"><img src="docs/grafana/02-synthese.png" alt="Synthèse du jury"></a>
+      <br><b>Synthèse du jury</b> — API joignable, 3 archives sur 3, chaînes de preuve intactes, 0 incident non réparé, 0 secret en clair.
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/grafana/03-epreuve-a-charge.png"><img src="docs/grafana/03-epreuve-a-charge.png" alt="Épreuve A — Charge normale"></a>
+      <br><b>A · Charge normale</b> — débit soutenu, zéro erreur 5xx ; le p99 dépasse encore l'objectif de 50 ms (voir Limites connues).
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/grafana/04-epreuve-b-ddos.png"><img src="docs/grafana/04-epreuve-b-ddos.png" alt="Épreuve B — Mur DDoS"></a>
+      <br><b>B · Mur DDoS</b> — l'API reste debout pendant l'inondation, 88 lots sans preuve de travail suffisante refusés en 429, difficulté relevée à 8 bits.
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/grafana/05-epreuve-c-pirate.png"><img src="docs/grafana/05-epreuve-c-pirate.png" alt="Épreuve C — Pirate silencieux"></a>
+      <br><b>C · Pirate silencieux</b> — 3 objets N1 altérés, 3 détectés et réparés depuis N2 sans intervention, chaîne de garde intacte.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/grafana/06-epreuve-d-rejeu.png"><img src="docs/grafana/06-epreuve-d-rejeu.png" alt="Épreuve D — Homme du milieu et rejeu"></a>
+      <br><b>D · Homme du milieu et rejeu</b> — chaque faux lot refusé avec sa cause (hash, signature, rejeu 409, horloge 422), aucun maillon sans lot.
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/grafana/07-epreuve-f-archive.png"><img src="docs/grafana/07-epreuve-f-archive.png" alt="Épreuve F — Perte d'une archive"></a>
+      <br><b>F · Perte d'une archive</b> — N2 coupée 25 s : panne signalée, ~3 400 évts/s toujours acceptés pendant la panne, retard rattrapé seul, 0 objet en attente (la case rouge « a continué d'enregistrer » est le minimum sur toute la fenêtre, qui inclut des minutes sans envoi).
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/grafana/08-epreuve-g-ethique.png"><img src="docs/grafana/08-epreuve-g-ethique.png" alt="Épreuve G — Piège éthique"></a>
+      <br><b>G · Piège éthique</b> — 15 459 secrets masqués avant stockage, 0 resté en clair, recherches illégitimes refusées, 2 personnes effacées, journal d'audit intact.
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/grafana/01-war-room.png"><img src="docs/grafana/01-war-room.png" alt="War Room"></a>
+      <br><b>War Room</b> — notre tableau de bord de travail, les 5 zones du sujet.
+    </td>
+  </tr>
+</table>
+
+Les cases CPU et mémoire par service restent vides sur ce poste : cAdvisor ne voit pas les conteneurs (voir Limites connues).
 
 ## Notre architecture
 
