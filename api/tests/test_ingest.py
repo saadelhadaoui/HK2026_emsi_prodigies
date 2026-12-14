@@ -4,8 +4,8 @@ Unitaires (contrôles 1 à 6, fenêtre PoW) : aucune dépendance externe.
 Intégration (rejeu atomique, ligne `rejections`, rien dans events/custody/MinIO) : seulement si
 HK_TEST_API_URL est défini, depuis un conteneur sur le réseau `data` avec le .env de l'équipe :
 
-  docker run --rm --network hk2026-aurora_data --env-file .env -e HK_TEST_API_URL=http://api:8080 \
-    -v "$PWD/api:/srv/api:ro,z" -w /srv/api hk2026-aurora/api:local \
+  docker run --rm --network hk2026-emsi-prodigies_data --env-file .env -e HK_TEST_API_URL=http://api:8080 \
+    -v "$PWD/api:/srv/api:ro,z" -w /srv/api hk2026-emsi-prodigies/api:local \
     python -m unittest discover -s tests -p "test_ingest.py" -v
 """
 
@@ -67,7 +67,7 @@ def make_batch(key, count=2, created_at=None, pow_bits=(6, 257), sign_with=None,
     signature = (sign_with or key).sign(hklib.canonical_json(logs), ec.ECDSA(hashes.SHA256()))
     return {
         "batch_id": str(uuid.uuid4()), "created_at": created_at or iso(datetime.now(timezone.utc)),
-        "source_module": "tests-aurora", "public_key": public_b64(key), "payload_hash": announced,
+        "source_module": "tests-emsi-prodigies", "public_key": public_b64(key), "payload_hash": announced,
         "signature": base64.b64encode(signature).decode(), "pow_challenge": challenge,
         "pow_nonce": nonce_with_bits(challenge, announced, *pow_bits), "pow_difficulty": 6, "logs": logs,
     }

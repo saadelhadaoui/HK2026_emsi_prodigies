@@ -1,8 +1,8 @@
-# Preuves — équipe aurora
+# Preuves — équipe emsi-prodigies
 
 Cochez un point (`- [x]`) seulement quand vous l'avez **constaté**, et écrivez sa preuve juste en dessous : commande lancée et résultat, requête SQL, capture (fichier dans `preuves/`). Le jury refait les mêmes vérifications.
 
-Tests cités (33, plateforme en marche) : `docker run --rm --network hk2026-aurora_data --env-file .env -e HK_TEST_API_URL=http://api:8080 -v "$PWD/api:/srv/api:ro,z" -w /srv/api hk2026-aurora/api:local python -m unittest discover -s tests -p "test_[aifs]*.py"` → `Ran 33 tests … OK`.
+Tests cités (38, plateforme en marche) : `python -m pytest tests` dans l'image `hk2026-emsi-prodigies/api:local`, sur le réseau `hk2026-emsi-prodigies_data`, avec le `.env` de l'équipe, `HK_TEST_API_URL=http://api:8080` et `HK_KIT_VECTORS` = vecteurs du kit → `38 passed`.
 
 ## Partie 1 — Démarrer le socle
 
@@ -109,4 +109,4 @@ Tests cités (33, plateforme en marche) : `docker run --rm --network hk2026-auro
 - [ ] archive décompressée dans un dossier neuf : démarre réseau coupé, `healthy` en moins de 5 min
   > Dossier neuf, réseau non coupé : `healthy` en 42 s. Attention : `remettre.py` enregistre les fichiers en mode 600 ; décompressée avec `unzip` sous Linux, Prometheus et les exporteurs ne lisent plus leur configuration.
 - [x] `README.md` complet, aucun `.env` ni clé privée dans l'archive
-  > README sans marqueur inachevé (préflight) ; `unzip -l HK2026_aurora.zip` : 71 fichiers, 0 `.env`, 0 `.pem`, 0 clé privée.
+  > README sans marqueur inachevé (préflight) ; `unzip -l HK2026_emsi-prodigies.zip` : 71 fichiers, 0 `.env`, 0 `.pem`, 0 clé privée, 0 `.git`.

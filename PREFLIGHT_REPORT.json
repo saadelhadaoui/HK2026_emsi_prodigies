@@ -1,8 +1,8 @@
 {
   "format": "HK2026-PREFLIGHT/1.0",
-  "generated_at": "2026-12-14T17:27:13.459068+00:00",
+  "generated_at": "2026-12-14T17:45:44.309567+00:00",
   "stage": "final",
-  "submission": "HK2026_emsi_prodigies",
+  "submission": "HK2026_emsi-prodigies",
   "result": "FAIL",
   "checks": [
     {

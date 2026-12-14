@@ -1,4 +1,4 @@
-# Équipe aurora — Chronique de confiance
+# Équipe emsi-prodigies — Chronique de confiance
 
 ## Démarrer, arrêter, repartir de zéro
 
@@ -14,8 +14,8 @@ Aucune autre commande : les migrations `db/migrations/00*.sql` s'appliquent seul
 Tests (dans l'image de l'API, avec la plateforme en marche) :
 
 ```bash
-docker run --rm --network hk2026-aurora_data --env-file .env -e HK_TEST_API_URL=http://api:8080 \
-  -v "$PWD/api:/srv/api:ro,z" -w /srv/api hk2026-aurora/api:local \
+docker run --rm --network hk2026-emsi-prodigies_data --env-file .env -e HK_TEST_API_URL=http://api:8080 \
+  -v "$PWD/api:/srv/api:ro,z" -w /srv/api hk2026-emsi-prodigies/api:local \
   python -m unittest discover -s tests -p "test_[aifs]*.py"
 ```
 
