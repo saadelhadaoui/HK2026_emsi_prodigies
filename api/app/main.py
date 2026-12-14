@@ -11,8 +11,8 @@ Ce qui MARCHE déjà :
     hk_build_info, et toutes les 10 s depuis la base : hk_custody_chain_length,
     hk_privacy_subjects, hk_integrity_incidents_open.
 
-Ce qui reste à coder par l'équipe : toutes les routes qui répondent 501 (voir SUJET.md, partie
-indiquée dans chaque route) et l'alimentation des métriques marquées « À ALIMENTER ».
+Codé par l'équipe : partie 2 `ingest.py`, partie 3 `sanitize.py` + `storage.py`, partie 4 `integrity.py`,
+partie 5 `forensics.py` + `privacy.py` ; journal d'audit chaîné commun dans `audit.py`.
 Vous pouvez réorganiser ce fichier comme vous voulez, sans renommer les métriques.
 Les calculs communs (signature, PoW, Merkle, chaîne de garde, pseudonyme) sont dans `app/hklib.py`.
 """
@@ -20,8 +20,10 @@ Les calculs communs (signature, PoW, Merkle, chaîne de garde, pseudonyme) sont 
 from __future__ import annotations
 
 import asyncio
+import multiprocessing
 import os
 import time
+from concurrent.futures import ProcessPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -32,7 +34,7 @@ from minio import Minio
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
 from psycopg_pool import AsyncConnectionPool
 
-from app import ingest
+from app import forensics, ingest, integrity, privacy, storage
 
 BUCKET = "logs"
 NODES = ("n1", "n2", "n3")
@@ -60,6 +62,7 @@ class Settings:
 
 
 MINIO_HOSTS = {"n1": "warm-n1:9000", "n2": "cold-n2:9000", "n3": "cold-n3:9000"}
+CPU_WORKERS = 4  # processus de calcul et d'écriture des lots (api limitée à 1,5 CPU : l'un attend la base pendant que les autres calculent)
 
 
 # --- les 14 métriques obligatoires (noms exacts, ne pas renommer) ----------------
@@ -108,6 +111,9 @@ class metrics:  # noqa: N801 - simple espace de noms
 
 REJECTION_CAUSES = ("structure", "pow", "hash", "key", "signature", "clock", "replay")
 DENIAL_REASONS = ("role", "case", "reason", "approval", "export")
+AUDIT_ACTIONS = (("forensic_search", "allowed"), ("forensic_denied", "denied"), ("forensic_decrypt", "allowed"),
+                 ("export", "denied"), ("audit_access", "allowed"), ("erase", "success"), ("erase", "denied"),
+                 ("erase", "failed"), ("integrity_incident", "failed"), ("restore", "success"))
 
 
 def _init_label_sets() -> None:
@@ -138,6 +144,8 @@ def _init_label_sets() -> None:
         for result in ("ok", "failed"):
             metrics.replication_writes.labels(node=node, result=result)
     metrics.pow_window_events.set(0)
+    for action, result in AUDIT_ACTIONS:
+        metrics.audit_entries.labels(action=action, result=result)
 
 
 # --- dépendances --------------------------------------------------------------
@@ -145,17 +153,17 @@ def _init_label_sets() -> None:
 async def check_hot(app: FastAPI) -> dict:
     start = time.perf_counter()
     try:
-        async with app.state.db.connection(timeout=2) as conn:
+        async with app.state.health_db.connection(timeout=0.8) as conn:  # pool à part : jamais derrière l'ingestion
             await conn.execute("SELECT 1")
         return {"status": "healthy", "latency_ms": round((time.perf_counter() - start) * 1000, 2)}
     except Exception as exc:  # noqa: BLE001
         return {"status": "unhealthy", "detail": type(exc).__name__}
 
 
-async def check_minio(app: FastAPI, node: str) -> dict:
+async def check_minio(app: FastAPI, node: str, timeout: float = 2) -> dict:
     start = time.perf_counter()
     try:
-        ok = await asyncio.wait_for(asyncio.to_thread(app.state.minio[node].bucket_exists, BUCKET), timeout=2)
+        ok = await asyncio.wait_for(asyncio.to_thread(app.state.minio[node].bucket_exists, BUCKET), timeout=timeout)
         status = "healthy" if ok else "degraded"
         metrics.storage_healthy.labels(node=node).set(1 if ok else 0)
         return {"status": status, "latency_ms": round((time.perf_counter() - start) * 1000, 2)}
@@ -174,7 +182,7 @@ async def db_watch(app: FastAPI) -> None:
     """Toutes les 10 s : quelques compteurs lus directement en base pour le tableau de bord."""
     while True:
         try:
-            async with app.state.db.connection(timeout=2) as conn:
+            async with app.state.health_db.connection(timeout=2) as conn:
                 cur = await conn.execute(
                     "SELECT (SELECT count(*) FROM custody),"
                     " (SELECT count(*) FROM subject_keys WHERE destroyed_at IS NULL),"
@@ -196,16 +204,28 @@ async def lifespan(app: FastAPI):
     app.state.settings = settings
     app.state.db = AsyncConnectionPool(settings.db_dsn, min_size=2, max_size=10, open=False)
     await app.state.db.open(wait=False)
+    app.state.health_db = AsyncConnectionPool(settings.db_dsn, min_size=1, max_size=2, open=False)
+    await app.state.health_db.open(wait=False)
+    app.state.cpu = ProcessPoolExecutor(CPU_WORKERS, mp_context=multiprocessing.get_context("spawn"),
+                                        initializer=ingest.worker_init, initargs=({
+                                            "fingerprint": settings.generator_key_fingerprint,
+                                            "hmac_key": settings.hmac_key, "master_key": settings.master_key,
+                                            "db_dsn": settings.db_dsn},))
     app.state.minio = {
         node: Minio(MINIO_HOSTS[node], access_key=settings.minio_user, secret_key=settings.minio_password, secure=False)
         for node in NODES
     }
+    app.state.replicas = storage.clients(settings.minio_user, settings.minio_password)
     _init_label_sets()
     watchers = [asyncio.create_task(storage_watch(app)), asyncio.create_task(db_watch(app))]
+    watchers += [asyncio.create_task(storage.replicate_forever(app, metrics, node)) for node in NODES]
+    watchers.append(asyncio.create_task(integrity.run_forever(app, metrics)))
     # À vous : démarrer ici vos tâches de fond (vérificateur d'intégrité, réplication...).
     yield
     for watcher in watchers:
         watcher.cancel()
+    app.state.cpu.shutdown(wait=False, cancel_futures=True)
+    await app.state.health_db.close()
     await app.state.db.close()
 
 
@@ -230,7 +250,7 @@ async def http_metrics(request: Request, call_next):
 @app.get("/health")
 async def health(request: Request):
     hot = await check_hot(request.app)
-    nodes = await asyncio.gather(*(check_minio(request.app, node) for node in NODES))
+    nodes = await asyncio.gather(*(check_minio(request.app, node, timeout=0.8) for node in NODES))  # < 1 s
     dependencies = {"hot": hot, **dict(zip(NODES, nodes))}
     states = [dep["status"] for dep in dependencies.values()]
     if hot["status"] != "healthy":
@@ -250,45 +270,43 @@ async def prometheus_metrics():
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
-def todo(part: str) -> JSONResponse:
-    return JSONResponse({"detail": f"non codé ({part} de SUJET.md)"}, status_code=501)
-
-
 @app.post("/ingest/batch")
 async def ingest_batch(request: Request):
     return await ingest.ingest(request, metrics)
 
 
 @app.get("/storage/status")
-async def storage_status():
-    return todo("partie 3")
+async def storage_status(request: Request):
+    return await storage.status(request.app)
 
 
 @app.get("/integrity/status")
-async def integrity_status():
-    return todo("partie 4")
+async def integrity_status(request: Request):
+    return await integrity.status(request.app)
 
 
 @app.post("/integrity/verify")
-async def integrity_verify():
-    return todo("partie 4")
+async def integrity_verify(request: Request):
+    if not forensics.jury_ok(request):
+        return JSONResponse({"detail": "Authorization: Bearer <HK_JURY_TOKEN> requis"}, status_code=401)
+    return await integrity.verify(request.app, metrics)
 
 
 @app.get("/forensics/search")
-async def forensics_search():
-    return todo("partie 5")
+async def forensics_search(request: Request):
+    return await forensics.search(request, metrics)
 
 
 @app.post("/privacy/erase/{subject_id}")
-async def privacy_erase(subject_id: str):
-    return todo("partie 5")
+async def privacy_erase(request: Request, subject_id: str):
+    return await privacy.erase(request, subject_id, metrics)
 
 
 @app.get("/privacy/status/{subject_id}")
-async def privacy_status(subject_id: str):
-    return todo("partie 5")
+async def privacy_status(request: Request, subject_id: str):
+    return await privacy.status(request, subject_id)
 
 
 @app.get("/audit/access")
-async def audit_access():
-    return todo("partie 5")
+async def audit_access(request: Request):
+    return await forensics.audit_access(request, metrics)

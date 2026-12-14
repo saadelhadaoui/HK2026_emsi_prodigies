@@ -81,6 +81,9 @@ services:
 
   hot:
     image: ${HK_IMAGE_TIMESCALE:-hk2026/timescaledb:2.18.2-pg16}
+    # Partie 6 : index et WAL tiennent la charge (moins de checkpoints forcés, moins de pages complètes au WAL).
+    command: ["postgres", "-c", "shared_buffers=384MB", "-c", "max_wal_size=4GB", "-c", "checkpoint_timeout=15min",
+              "-c", "wal_compression=lz4", "-c", "wal_buffers=16MB"]
     labels:
       hk2026.role: hot
     environment:
@@ -92,7 +95,7 @@ services:
       TS_TUNE_NUM_CPUS: "1"
     volumes:
       - hot-data:/var/lib/postgresql/data
-      - ./db/migrations:/docker-entrypoint-initdb.d:ro
+      - ./db/migrations:/docker-entrypoint-initdb.d:ro,z
     networks: [data]
     restart: unless-stopped
     healthcheck:
@@ -129,7 +132,7 @@ services:
       - --storage.tsdb.path=/prometheus
       - --storage.tsdb.retention.time=2d
     volumes:
-      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro,z
       - prometheus-data:/prometheus
     networks: [data]
     restart: unless-stopped
@@ -192,7 +195,7 @@ services:
       DATA_SOURCE_USER: ${HK_DB_USER:-hk2026}
       DATA_SOURCE_PASS: ${HK_DB_PASSWORD:-change-me-db}
     volumes:
-      - ./monitoring/exporters/postgres-queries.yaml:/etc/postgres-exporter/queries.yaml:ro
+      - ./monitoring/exporters/postgres-queries.yaml:/etc/postgres-exporter/queries.yaml:ro,z
     depends_on:
       hot: {condition: service_healthy}
     networks: [data]
@@ -205,7 +208,7 @@ services:
     image: ${HK_IMAGE_BLACKBOX:-hk2026/blackbox-exporter:v0.25.0}
     command: ["--config.file=/etc/blackbox/blackbox.yml"]
     volumes:
-      - ./monitoring/exporters/blackbox.yml:/etc/blackbox/blackbox.yml:ro
+      - ./monitoring/exporters/blackbox.yml:/etc/blackbox/blackbox.yml:ro,z
     networks: [data]
     restart: unless-stopped
     deploy:
@@ -232,9 +235,9 @@ services:
       HK_DB_USER: ${HK_DB_USER:-hk2026}
       HK_DB_PASSWORD: ${HK_DB_PASSWORD:-change-me-db}
     volumes:
-      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
-      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
-      - ./monitoring/grafana/jury:/var/lib/grafana/jury:ro   # remplacé par la copie du jury à l'évaluation
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro,z
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro,z
+      - ./monitoring/grafana/jury:/var/lib/grafana/jury:ro,z   # remplacé par la copie du jury à l'évaluation
     depends_on: [prometheus, hot]
     networks: [application, data]
     restart: unless-stopped

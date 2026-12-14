@@ -60,8 +60,8 @@ def nonce_with_bits(challenge: str, announced_hash: str, low: int, high: int) ->
     return nonce
 
 
-def make_batch(key, count=2, created_at=None, pow_bits=(6, 257), sign_with=None) -> dict:
-    logs = [event(i) for i in range(count)]
+def make_batch(key, count=2, created_at=None, pow_bits=(6, 257), sign_with=None, logs=None) -> dict:
+    logs = logs or [event(i) for i in range(count)]
     announced = hklib.payload_hash(logs)
     challenge = uuid.uuid4().hex
     signature = (sign_with or key).sign(hklib.canonical_json(logs), ec.ECDSA(hashes.SHA256()))
@@ -93,8 +93,8 @@ def faulty(key) -> list[tuple[str, dict, str, int]]:
 class CheckBatchTest(unittest.TestCase):
     fingerprint = hklib.key_fingerprint(public_b64(KEY))
 
-    def check(self, body, window=None, now_utc=None):
-        return check_batch(body, self.fingerprint, window or PowWindow(), 0.0, now_utc or datetime.now(timezone.utc))
+    def check(self, body, window_total=0, now_utc=None):
+        return check_batch(body, self.fingerprint, window_total, now_utc or datetime.now(timezone.utc))
 
     def assertRejected(self, body, cause, code, **kwargs):
         with self.assertRaises(Rejected) as ctx:
@@ -102,8 +102,7 @@ class CheckBatchTest(unittest.TestCase):
         self.assertEqual((ctx.exception.cause, ctx.exception.http_code), (cause, code))
 
     def test_valid_batch_passes(self):
-        batch = make_batch(KEY)
-        self.assertIs(self.check(batch), batch)
+        self.assertEqual(self.check(make_batch(KEY, count=3)), 3)  # nombre d'événements à compter dans la fenêtre
 
     def test_each_faulty_batch_gets_its_code(self):
         for name, batch, cause, code in faulty(KEY):
@@ -152,10 +151,10 @@ class CheckBatchTest(unittest.TestCase):
         six_bits = make_batch(KEY, pow_bits=(6, 8))
         six_bits["pow_difficulty"] = 8  # annoncé 8, seuls 6 ou 7 bits réels : accepté sous faible charge
         self.check(six_bits)
-        busy = PowWindow()
-        busy.add(20_000, 0.0)  # + 2 événements du lot courant > 20 000 → 8 bits exigés
-        self.assertRejected(make_batch(KEY, pow_bits=(6, 8)), "pow", 429, window=busy)
-        self.check(make_batch(KEY, pow_bits=(8, 257)), window=busy)
+        busy = 20_000  # + 2 événements du lot courant > 20 000 → 8 bits exigés
+        self.assertRejected(make_batch(KEY, pow_bits=(6, 8)), "pow", 429, window_total=busy)
+        self.check(make_batch(KEY, pow_bits=(8, 257)), window_total=busy)
+        self.check(make_batch(KEY, pow_bits=(6, 8)), window_total=19_998)  # 20 000 tout juste : encore 6 bits
 
 
 class PowWindowTest(unittest.TestCase):
@@ -227,7 +226,9 @@ class LiveIngestTest(unittest.TestCase):
         rows = self.db.execute("SELECT cause, http_code FROM rejections WHERE batch_id = %s",
                                (batch["batch_id"],)).fetchall()
         self.assertEqual(rows, [("replay", 409)])
-        self.assertNothingStored(batch["batch_id"])  # partie 2 : aucun événement non nettoyé n'est écrit
+        # Le rejeu n'ajoute rien : une seule copie du lot accepté.
+        self.assertEqual((self.count("custody", batch["batch_id"]), self.count("events", batch["batch_id"])),
+                         (1, len(batch["logs"])))
 
     def test_simultaneous_replay_accepts_once(self):
         for _ in range(5):

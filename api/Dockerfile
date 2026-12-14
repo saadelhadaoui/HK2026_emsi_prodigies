@@ -15,7 +15,8 @@ COPY api/requirements.txt /srv/requirements.txt
 RUN pip install --no-cache-dir --no-index --find-links /wheels -r /srv/requirements.txt
 
 COPY api/app/ /srv/app/
-RUN useradd --system --uid 10001 --no-create-home hk
+# Lisible par l'utilisateur hk quels que soient les droits laissés par la décompression de l'archive.
+RUN chmod -R a+rX /srv/app && useradd --system --uid 10001 --no-create-home hk
 USER hk
 
 EXPOSE 8080

@@ -1,10 +1,12 @@
 """Partie 2 : POST /ingest/batch, les 7 contrôles dans l'ordre de SUJET.md.
 
 Ordre : structure (422) → PoW (429) → hash (422) → clé (403) → signature (403) → fraîcheur (422) → rejeu (409).
-Un refus n'écrit qu'une ligne dans `rejections` ; un lot accepté réserve son batch_id puis appelle
-`persist_batch()` dans la même transaction.
+Tout le traitement d'un lot (contrôles, nettoyage, transaction) tourne dans un processus de calcul
+(`process_batch`), hors de la boucle asyncio. Un refus n'écrit qu'une ligne dans `rejections` ; un lot accepté
+réserve son batch_id puis appelle `persist_batch()` (partie 3) dans la même transaction.
 """
 
+import asyncio
 import json
 import logging
 import time
@@ -13,12 +15,13 @@ from datetime import datetime, timezone
 from hmac import compare_digest
 from typing import Annotated, Any, Literal
 
+import psycopg
 from cryptography.exceptions import UnsupportedAlgorithm
 from fastapi import Request
 from fastapi.responses import JSONResponse
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
-from app import hklib
+from app import hklib, sanitize, storage
 
 log = logging.getLogger("hk2026.ingest")
 
@@ -103,7 +106,8 @@ class PowWindow:
         return 8 if self.total(now) > self.threshold else 6
 
 
-# shortcut: fenêtre propre au processus ; à partager (base, Redis...) si l'API passe à plusieurs workers.
+# Fenêtre tenue par le processus principal (un seul worker uvicorn), alimentée dès la réception d'un lot,
+# avant la file des processus de calcul : sous inondation, elle voit les arrivées, pas seulement le débit traité.
 window = PowWindow()
 
 
@@ -121,17 +125,19 @@ class Rejected(Exception):
         self.cause, self.http_code, self.detail = cause, http_code, detail
 
 
-def check_batch(body: Any, trusted_fingerprint: str, pow_window: PowWindow,
-                now_mono: float, now_utc: datetime) -> dict[str, Any]:
-    """Contrôles 1 à 6 sur le JSON reçu ; lève `Rejected` au premier échec. Le rejeu (7) demande la base."""
+def check_batch(body: Any, trusted_fingerprint: str, window_total: int, now_utc: datetime) -> int:
+    """Contrôles 1 à 6 sur le JSON reçu ; renvoie le nombre d'événements ou lève `Rejected` au premier échec.
+
+    `window_total` : événements reçus pendant la dernière seconde, hors lot courant. Le rejeu (7) demande la base.
+    """
     try:
         Batch.model_validate(body)
     except ValidationError as exc:
         raise Rejected("structure", 422, f"structure invalide : {exc.error_count()} erreur(s)") from None
 
     logs = body["logs"]
-    pow_window.add(len(logs), now_mono)  # lot courant compris
-    required = pow_window.required_bits(now_mono)  # jamais body["pow_difficulty"]
+    count = len(logs)
+    required = 8 if window_total + count > POW_THRESHOLD_EVENTS else 6  # lot courant compris ; jamais pow_difficulty
     if not hklib.pow_ok(body["pow_challenge"], body["payload_hash"], body["pow_nonce"], required):
         raise Rejected("pow", 429, f"preuve de travail insuffisante ({required} bits exigés)")
 
@@ -156,74 +162,145 @@ def check_batch(body: Any, trusted_fingerprint: str, pow_window: PowWindow,
     skew = (now_utc - datetime.fromisoformat(body["created_at"])).total_seconds()
     if abs(skew) > CLOCK_TOLERANCE_S:
         raise Rejected("clock", 422, f"created_at décalé de {skew:.0f} s (tolérance {CLOCK_TOLERANCE_S} s)")
-    return body
+    return count
 
 
-# --- contrôle 7, enregistrement, route --------------------------------------------------------
+# --- processus de calcul : contrôles 1 à 6 et nettoyage, hors de la boucle asyncio ---------------
 
-async def persist_batch(conn: Any, batch: dict[str, Any]) -> None:
-    """Partie 3 : nettoyer, ranger (Hot, N1, N2, N3) et chaîner le lot accepté.
-
-    Appelée dans la transaction qui réserve `batch_id` : lever une exception annule l'acceptation
-    et libère le batch_id. Ne rien écrire tant que les événements ne sont pas minimisés,
-    pseudonymisés et masqués (SUJET.md, partie 3).
-    """
+ENVELOPE = ("batch_id", "created_at", "source_module", "payload_hash", "pow_nonce", "pow_difficulty")
+_worker: dict[str, Any] = {}
 
 
-async def record_rejection(pool: Any, body: Any, client_ip: str, hmac_key: str, rejected: Rejected) -> None:
-    """Preuve minimale : date, batch_id, cause, code, expéditeur pseudonymisé. Jamais le contenu du lot."""
-    fields = body if isinstance(body, dict) else {}
-    source = fields.get("source_module")
-    batch_id = fields.get("batch_id")
-    sender = hklib.pseudonym(hmac_key, f"{source if isinstance(source, str) else ''}|{client_ip}")
-    batch_id = batch_id if isinstance(batch_id, str) and len(batch_id) <= 64 else None
+def worker_init(settings: dict[str, str]) -> None:
+    """Réglages d'un processus de calcul : empreinte de confiance, clés HMAC et maîtresse, base."""
+    _worker.update(settings)
+
+
+def _worker_db() -> psycopg.Connection:
+    conn = _worker.get("db")
+    if conn is None or conn.closed or conn.broken:
+        conn = _worker["db"] = psycopg.connect(_worker["db_dsn"], autocommit=True)
+    return conn
+
+
+def _retry_once(operation: Any) -> Any:
+    """Opération sans effet partiel (lecture, ou INSERT d'une seule ligne) : une connexion coupée par un
+    redémarrage de la base n'apparaît qu'à l'usage ; on se reconnecte et on rejoue une fois."""
     try:
-        async with pool.connection() as conn:
-            await conn.execute(
-                "INSERT INTO rejections (batch_id, sender_pseudo, cause, http_code) VALUES (%s, %s, %s, %s)",
-                (batch_id, sender, rejected.cause, rejected.http_code))
-    except Exception:  # noqa: BLE001 - le refus reste renvoyé au client ; la perte de preuve est journalisée
-        log.exception("rejet non enregistré dans rejections (cause=%s)", rejected.cause)
+        return operation(_worker_db())
+    except psycopg.OperationalError:
+        _worker["db"] = None
+        return operation(_worker_db())
 
 
-async def ingest(request: Request, metrics: Any) -> JSONResponse:
-    raw = await request.body()
-    started = time.perf_counter()  # réception complète du lot
+def process_batch(raw: bytes, window_total: int, now_iso: str, client_ip: str) -> dict[str, Any]:
+    """Dans un processus de calcul : les 7 contrôles, le nettoyage et la transaction d'enregistrement.
+
+    Un refus n'écrit qu'une ligne dans `rejections`. Renvoie le verdict et de quoi tenir les métriques.
+    """
     try:
         body = json.loads(raw)
     except (ValueError, RecursionError):
         body = None
-    logs = body.get("logs") if isinstance(body, dict) else None
-    if isinstance(logs, list):
-        metrics.logs_received.inc(len(logs))
-
-    app = request.app
+    fields = body if isinstance(body, dict) else {}
+    logs, source, batch_id = fields.get("logs"), fields.get("source_module"), fields.get("batch_id")
+    source = source if isinstance(source, str) else ""
+    batch_id = batch_id if isinstance(batch_id, str) and len(batch_id) <= 64 else None
+    result = {"received": len(logs) if isinstance(logs, list) else 0}
+    hmac_key = _worker["hmac_key"]
     try:
-        try:
-            check_batch(body, app.state.settings.generator_key_fingerprint, window,
-                        time.monotonic(), datetime.now(timezone.utc))
-        finally:
-            publish_window(metrics)
-        async with app.state.db.connection() as conn, conn.transaction():
+        check_batch(body, _worker["fingerprint"], window_total, datetime.fromisoformat(now_iso))
+        if _retry_once(lambda c: c.execute("SELECT 1 FROM accepted_batches WHERE batch_id = %s", (batch_id,)).fetchone()):
+            # Évite de nettoyer un lot déjà accepté ; l'INSERT ci-dessous reste l'arbitre du rejeu.
+            raise Rejected("replay", 409, "batch_id déjà accepté")
+        conn = _worker_db()
+        data_keys = sanitize.subject_keys(conn, {sanitize.pseudonym(hmac_key, e["subject_id"]) for e in logs},
+                                          _worker["master_key"])
+        prepared = _prepare(body, hmac_key, data_keys)
+        with conn.transaction():
             # Contrôle 7 : la clé primaire rend la réservation atomique ; un second envoi simultané
             # attend la fin de cette transaction puis ne réserve rien.
-            cur = await conn.execute(
-                "INSERT INTO accepted_batches (batch_id) VALUES (%s) ON CONFLICT DO NOTHING RETURNING batch_id",
-                (body["batch_id"],))
-            if await cur.fetchone() is None:
+            if conn.execute("INSERT INTO accepted_batches (batch_id) VALUES (%s) ON CONFLICT DO NOTHING"
+                            " RETURNING batch_id", (batch_id,)).fetchone() is None:
                 raise Rejected("replay", 409, "batch_id déjà accepté")
-            await persist_batch(conn, body)
+            persist_batch(conn, prepared)
     except Rejected as rejected:
-        if rejected.cause != "structure":
-            metrics.pow_validations.labels(result="rejected" if rejected.cause == "pow" else "accepted").inc()
-        metrics.rejections.labels(cause=rejected.cause).inc()
+        record_rejection(source, batch_id, client_ip, hmac_key, rejected)
+        return {**result, "rejected": (rejected.cause, rejected.http_code, rejected.detail)}
+    return {**result, "batch_id": batch_id, "events": len(logs), "redactions": prepared["redactions"]}
+
+
+def _prepare(body: dict[str, Any], hmac_key: str, data_keys: dict[str, bytes | None]) -> dict[str, Any]:
+    """Partie 3, sans écriture : Merkle sur les événements reçus, nettoyage, objet archivé et manifeste."""
+    logs, batch_id = body["logs"], body["batch_id"]
+    leaves = hklib.merkle_leaves(logs)
+    root = hklib.merkle_root(leaves)
+    clean = sanitize.sanitize_batch(logs, hmac_key, data_keys, leaves)
+    fingerprint = hklib.key_fingerprint(body["public_key"])
+    archive = hklib.canonical_json({
+        "batch_id": batch_id, "created_at": body["created_at"], "source_module": body["source_module"],
+        "key_fingerprint": fingerprint, "payload_hash": body["payload_hash"], "merkle_root": root,
+        "events": clean.archived})
+    manifest = hklib.canonical_json({
+        "batch_id": batch_id, "object_key": storage.object_key(batch_id), "object_sha256": hklib.sha256_hex(archive),
+        "payload_hash": body["payload_hash"], "merkle_root": root, "leaves": [leaf.hex() for leaf in leaves]})
+    return {"batch": {name: body[name] for name in ENVELOPE}, "events": len(logs), "rows": clean.rows,
+            "archive": archive, "manifest": manifest, "merkle_root": root, "fingerprint": fingerprint,
+            "redactions": dict(clean.redactions)}
+
+
+def persist_batch(conn: psycopg.Connection, prepared: dict[str, Any]) -> None:
+    """Partie 3 : ranger (Hot + file vers N1/N2/N3) et chaîner un lot nettoyé par `_prepare`.
+
+    Appelée dans la transaction qui réserve `batch_id` : une exception annule tout et libère le batch_id.
+    """
+    batch = prepared["batch"]
+    storage.insert_events(conn, batch["batch_id"], prepared["rows"])
+    storage.enqueue(conn, batch["batch_id"], prepared["archive"], prepared["manifest"])
+    storage.append_custody(conn, batch, prepared["events"], prepared["merkle_root"],  # en dernier : verrou court
+                           prepared["fingerprint"])
+
+
+def record_rejection(source_module: str, batch_id: str | None, client_ip: str, hmac_key: str,
+                     rejected: Rejected) -> None:
+    """Preuve minimale : date, batch_id, cause, code, expéditeur pseudonymisé. Jamais le contenu du lot."""
+    sender = hklib.pseudonym(hmac_key, f"{source_module}|{client_ip}")
+    try:
+        _retry_once(lambda conn: conn.execute(
+            "INSERT INTO rejections (batch_id, sender_pseudo, cause, http_code) VALUES (%s, %s, %s, %s)",
+            (batch_id, sender, rejected.cause, rejected.http_code)))
+    except psycopg.Error:  # le refus reste renvoyé au client ; la perte de preuve est journalisée
+        log.exception("rejet non enregistré dans rejections (cause=%s)", rejected.cause)
+
+
+# --- route (processus principal) ------------------------------------------------------------
+
+async def ingest(request: Request, metrics: Any) -> JSONResponse:
+    raw = await request.body()
+    started = time.perf_counter()  # réception complète du lot
+    client_ip = request.client.host if request.client else ""
+    arriving = raw.count(b'"log_id"')  # estimation immédiate des événements du lot, avant toute analyse
+    now = time.monotonic()
+    window.add(arriving, now)
+    publish_window(metrics)
+    result = await asyncio.get_running_loop().run_in_executor(
+        request.app.state.cpu, process_batch, raw, window.total(now) - arriving,
+        datetime.now(timezone.utc).isoformat(), client_ip)
+    metrics.logs_received.inc(result["received"])
+    if "rejected" in result:
+        cause, code, detail = result["rejected"]
+        if cause != "structure":
+            metrics.pow_validations.labels(result="rejected" if cause == "pow" else "accepted").inc()
+        metrics.rejections.labels(cause=cause).inc()
         metrics.batches.labels(result="rejected").inc()
-        client_ip = request.client.host if request.client else ""
-        await record_rejection(app.state.db, body, client_ip, app.state.settings.hmac_key, rejected)
-        return JSONResponse({"detail": rejected.detail, "cause": rejected.cause}, status_code=rejected.http_code)
+        return JSONResponse({"detail": detail, "cause": cause}, status_code=code)
 
     metrics.ingestion_seconds.observe(time.perf_counter() - started)
+    storage.notify()
+    for kind, count in result["redactions"].items():
+        metrics.secret_redactions.labels(kind=kind).inc(count)
     metrics.pow_validations.labels(result="accepted").inc()
     metrics.batches.labels(result="accepted").inc()
-    metrics.logs_accepted.inc(len(logs))
-    return JSONResponse({"status": "accepted", "batch_id": body["batch_id"], "events": len(logs)}, status_code=202)
+    metrics.logs_accepted.inc(result["events"])
+    return JSONResponse({"status": "accepted", "batch_id": result["batch_id"], "events": result["events"]},
+                        status_code=202)

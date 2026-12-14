@@ -1,9 +1,9 @@
 {
   "format": "HK2026-PREFLIGHT/1.0",
-  "generated_at": "2026-12-14T14:46:42.207013+00:00",
-  "stage": "start",
+  "generated_at": "2026-12-14T16:58:59.513679+00:00",
+  "stage": "final",
   "submission": "HK2026_aurora",
-  "result": "PASS",
+  "result": "FAIL",
   "checks": [
     {
       "check": "validateur_public_structure",
@@ -29,6 +29,16 @@
       "check": "fichiers_superieurs_100_mio",
       "status": "PASS",
       "detail": "[]"
+    },
+    {
+      "check": "marqueurs_inacheves",
+      "status": "PASS",
+      "detail": "[]"
+    },
+    {
+      "check": "preuves_cochees",
+      "status": "FAIL",
+      "detail": "13 point(s) à vérifier non coché(s)"
     }
   ],
   "notice": "Le préflight public ne remplace pas les scénarios privés du jury."
