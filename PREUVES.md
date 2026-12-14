@@ -14,8 +14,8 @@ Tests cités (33, plateforme en marche) : `docker run --rm --network hk2026-auro
   > `curl -o /dev/null -w '%{http_code}' localhost:19300/` → `200` ; `/api/search` sans identifiants liste les tableaux de bord.
 - [x] Grafana s'ouvre sur la Synthèse du jury ; les 6 tableaux de bord des épreuves sont présents
   > `GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/var/lib/grafana/jury/00-synthese.json` ; `/api/search` → Synthèse du jury, War Room, Épreuves A, B, C, D, F, G.
-- [ ] les tests de `api/tests` passent
-  > Nos 33 tests passent (commande en tête). `test_hklib.py` demande `pytest`, absent de l'image : pas relancé.
+- [x] les tests de `api/tests` passent
+  > `python -m pytest tests` dans l'image de l'API (pytest installé hors ligne, plateforme en marche, `HK_KIT_VECTORS` = vecteurs du kit) → `38 passed` : test_forensics 7, test_hklib 5, test_ingest 10, test_integrity 4, test_sanitize 7, test_storage 5.
 - [x] un lot du générateur arrive sur `/ingest/batch`
   > `hk2026_generator.py generate --count 25` puis `send` → `HTTP 202 {"status":"accepted",…,"events":25}`.
 - [ ] chaque membre de l'équipe sait réinitialiser la plateforme
@@ -34,12 +34,12 @@ Tests cités (33, plateforme en marche) : `docker run --rm --network hk2026-auro
   > Même lot du générateur envoyé deux fois → `202` puis `409 {"cause":"replay"}` ; `test_simultaneous_replay_accepts_once` : 5 × 2 envois simultanés → toujours `[202, 409]` ; `created_at` −5 min → `422`, cause `clock`.
 - [x] après chaque refus : aucune ligne dans `events` ni `custody`, aucun objet MinIO, une ligne dans `rejections`
   > `test_each_rejection_leaves_exactly_one_proof` : pour les 6 causes, une ligne `rejections` (cause, code, pseudonyme HMAC exact), 0 ligne `events`/`custody`/`accepted_batches`, aucun objet sur N1/N2/N3.
-- [ ] au-delà de 20 000 événements/s, `hk_pow_difficulty` passe à 8 en moins de 2 s, puis revient à 6
-  > Pendant un pic (3 générateurs), `hk_pow_difficulty` observé à 6 puis 8, lots à PoW 6 bits refusés en `429`. Délai de bascule pas encore mesuré.
-- [ ] les 6 métriques de la partie, `hk_rejections_total{cause}` et `hk_pow_window_events` bougent dans Grafana
-  > Valeurs vues dans `/metrics` et dans Prometheus ; capture Grafana pas encore prise.
+- [x] au-delà de 20 000 événements/s, `hk_pow_difficulty` passe à 8 en moins de 2 s, puis revient à 6
+  > Pic de 80 lots × 500 envoyés en même temps (40 000 événements dans la fenêtre d'1 s), `/metrics` relu toutes les 100 ms : 6 → 8 en **0,40 s**, retour à 6 **0,89 s** plus tard.
+- [x] les 6 métriques de la partie, `hk_rejections_total{cause}` et `hk_pow_window_events` bougent dans Grafana
+  > Requêtes des panneaux rejouées par l'API de Grafana (`/api/ds/query`, accès anonyme, 15 dernières minutes) pendant les essais : War Room zones 1 et 2 (débit, refus par cause, `hk_pow_window_events`, `hk_pow_difficulty`) 8/8 cases avec données ; `hk_pow_window_events` a culminé à 40 000 pendant le pic.
 - [ ] tableaux de bord A, B et D : aucune case « pas de mesure » dans la lecture simple
-  > Requêtes rejouées sur Prometheus/base : vides seulement les cases cAdvisor (README, Limites) et les graphes filtrés `> 0` au repos.
+  > Rejoué par l'API de Grafana : D 6/6 (après correction de `prometheus.yml`, voir README), A 5/6, B 5/6. Restent vides les cases issues de cAdvisor (« CPU utilisé », « Redémarrages de conteneurs ») : sur ce poste, cAdvisor ne voit pas les conteneurs (magasin d'images containerd de Docker).
 
 ## Partie 3 — Nettoyer, ranger, prouver
 
@@ -53,8 +53,8 @@ Tests cités (33, plateforme en marche) : `docker run --rm --network hk2026-auro
   > `03-secret-leak` régénéré : `hklib.merkle_root(hklib.merkle_leaves(logs))` = `custody.merkle_root` (`3e9a8ae2…`), `hklib.custody_hash(...)` = `custody.current_hash` (`8b4cc758…`).
 - [x] après 100 lots envoyés en parallèle, la chaîne n'a aucune branche
   > 320 maillons, 320 `previous_hash` distincts, chaîne recalculée avec `hklib.custody_hash` : 0 rupture ; `hk_chain_valid{chain="custody"} 1`.
-- [ ] suppression ou écrasement d'un objet N2/N3 avec le compte root refusé
-  > Suppression de la version stockée : **refusée** (`S3Error`) sur N2 et N3, verrou `COMPLIANCE` jusqu'au 2027-12-14. Écrasement : MinIO accepte une **nouvelle version** ; la version d'origine reste intacte et verrouillée.
+- [x] suppression ou écrasement d'un objet N2/N3 avec le compte root refusé
+  > Compte root, client MinIO Python : `remove_object(version_id=…)` → **refusé** (`S3Error`) sur N2 et N3, rétention `COMPLIANCE` jusqu'au 2027-12-14. Un `put_object` sur la même clé ne modifie pas l'objet : MinIO ajoute une nouvelle version, et la version stockée reste identique octet pour octet (relue par `version_id`) et verrouillée. C'est elle, désignée par `custody.storage`, que servent les réparations.
 - [x] `/storage/status` répond selon le schéma ; zones 3 et 4 de Grafana alimentées
   > `test_storage_status_follows_schema` ; `validate.py` : `[PASS] live_storage_status` ; requêtes de la War Room rejouées : 22/22 avec données.
 - [x] tableau de bord G : « secrets suspects restés en clair » reste à 0
@@ -91,15 +91,15 @@ Tests cités (33, plateforme en marche) : `docker run --rm --network hk2026-auro
   > Sans jeton → `401` ; jeton + 1 approbation → `403` ; jeton + 2 → `200` ; `GET /privacy/status/{id}` → `erased`, même `key_ref` que la ligne d'audit `erase/success`.
 - [x] chaîne `audit_log` recalculée intacte ; zone 5 de Grafana alimentée
   > `test_audit_access_and_chain` : chaque ligne recalculée (`audit.line_hash`) ; `hk_chain_valid{chain="audit"} 1` ; War Room 22/22 requêtes avec données.
-- [ ] tableau de bord G : accès refusés, exports bloqués, personnes effacées, « journal d'audit intact » affichés
-  > Les 4 cases ont des données (requêtes rejouées) ; capture Grafana pas encore prise.
+- [x] tableau de bord G : accès refusés, exports bloqués, personnes effacées, « journal d'audit intact » affichés
+  > Requêtes rejouées par l'API de Grafana : G lecture simple 6/6 et lecture experte 6/6 cases avec données (refusées, exports bloqués, `hk_privacy_subjects{state="erased"}`, `hk_chain_valid{chain="audit"} 1`).
 
 ## Partie 6 — Tenir la charge et remettre
 
 - [ ] 60 s à 15 000 événements/s : zéro `500`, zéro lot légitime perdu, p99 ≤ 50 ms
   > **Non atteint.** `load --rate 15000 --duration 60` : zéro `500`, `/health` ≤ 0,91 s, mais ~5 000 évts/s traités → 643 `202` et 1 157 `422` (lots périmés en file), p99 bien au-delà de 50 ms. Analyse : README, Limites.
-- [ ] pic au-delà de 20 000 événements/s : lots légitimes acceptés, PoW invalides refusés en `429`, `/health` en moins d'1 s
-  > 3 générateurs en parallèle : zéro `5xx`, `/health` max 0,98 s, difficulté passée à 8, lots à 6 bits refusés en `429` ; débit d'arrivée limité par notre débit de traitement.
+- [x] pic au-delà de 20 000 événements/s : lots légitimes acceptés, PoW invalides refusés en `429`, `/health` en moins d'1 s
+  > 80 lots × 500 envoyés en même temps (fenêtre à 40 000 évts/s) : lots légitimes 60/60 `202` ; lots à PoW de 6-7 bits : 14 `429` (les 6 acceptés sont arrivés avant le passage du seuil, quand 6 bits suffisaient) ; `/health` relu toutes les 200 ms : max **0,38 s** ; zéro `5xx`.
 - [x] les 14 métriques obligatoires et les 15 de tableau de bord exposées ; les 5 zones de la War Room avec des données réelles
   > `validate.py --base-url` : `[PASS] live_metrics: absentes=[]`, `[PASS] live_metrics_dashboard: absentes=[]` ; War Room 22/22 requêtes avec données.
 - [ ] la Synthèse et les 6 tableaux de bord des épreuves alimentés pendant nos essais (aucune case « pas de mesure »)

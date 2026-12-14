@@ -1,8 +1,8 @@
 {
   "format": "HK2026-PREFLIGHT/1.0",
-  "generated_at": "2026-12-14T16:58:59.513679+00:00",
+  "generated_at": "2026-12-14T17:27:13.459068+00:00",
   "stage": "final",
-  "submission": "HK2026_aurora",
+  "submission": "HK2026_emsi_prodigies",
   "result": "FAIL",
   "checks": [
     {
@@ -38,7 +38,7 @@
     {
       "check": "preuves_cochees",
       "status": "FAIL",
-      "detail": "13 point(s) à vérifier non coché(s)"
+      "detail": "7 point(s) à vérifier non coché(s)"
     }
   ],
   "notice": "Le préflight public ne remplace pas les scénarios privés du jury."

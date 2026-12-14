@@ -27,6 +27,7 @@ docker run --rm --network hk2026-aurora_data --env-file .env -e HK_TEST_API_URL=
 4. Enquête et vie privée (`forensics.py`, `privacy.py`) : recherche sous en-têtes, déchiffrement sous double approbation, crypto-effacement ; journal d'audit chaîné commun (`audit.py`).
 
 Aucun service ajouté ; base `hot` réglée dans `docker-compose.yml` (`shared_buffers`, WAL) ; migrations 002 à 005 ajoutées.
+`monitoring/prometheus/prometheus.yml` : la série `hk_db_rows_rejections` est publiée sans label, pour que la case « Refus déclarés = refus enregistrés ? » du tableau D (`abs(sum(hk_rejections_total) - hk_db_rows_rejections)`) trouve sa correspondance ; avec la configuration d'origine, elle restait « pas de mesure ».
 
 ## Nos choix de vie privée
 

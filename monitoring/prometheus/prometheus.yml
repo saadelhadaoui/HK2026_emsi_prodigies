@@ -43,6 +43,12 @@ scrape_configs:
     scrape_interval: 5s
     static_configs:
       - targets: ["postgres-exporter:9187"]
+    metric_relabel_configs:
+      # Tableau D, « Refus déclarés = refus enregistrés ? » : abs(sum(hk_rejections_total) - hk_db_rows_rejections).
+      # La somme n'a aucun label ; cette série ne doit pas en avoir non plus pour que la soustraction aboutisse.
+      - {source_labels: [__name__], regex: hk_db_rows_rejections, target_label: instance, replacement: ""}
+      - {source_labels: [__name__], regex: hk_db_rows_rejections, target_label: job, replacement: ""}
+      - {source_labels: [__name__], regex: hk_db_rows_rejections, target_label: server, replacement: ""}
 
   # sondes vues de l'extérieur : le service répond-il, et en combien de temps ?
   - job_name: probes

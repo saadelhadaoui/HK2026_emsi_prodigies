@@ -144,6 +144,7 @@ def _init_label_sets() -> None:
         for result in ("ok", "failed"):
             metrics.replication_writes.labels(node=node, result=result)
     metrics.pow_window_events.set(0)
+    metrics.http_requests.labels(route="/ingest/batch", method="POST", code="500")  # « Erreurs 5xx » : 0, pas « pas de mesure »
     for action, result in AUDIT_ACTIONS:
         metrics.audit_entries.labels(action=action, result=result)
 
