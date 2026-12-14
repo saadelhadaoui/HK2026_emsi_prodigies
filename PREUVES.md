@@ -4,6 +4,8 @@ Cochez un point (`- [x]`) seulement quand vous l'avez **constaté**, et écrivez
 
 Tests cités (38, plateforme en marche) : `python -m pytest tests` dans l'image `hk2026-emsi-prodigies/api:local`, sur le réseau `hk2026-emsi-prodigies_data`, avec le `.env` de l'équipe, `HK_TEST_API_URL=http://api:8080` et `HK_KIT_VECTORS` = vecteurs du kit → `38 passed`.
 
+Captures du 14/12/2026, dans `preuves/` : `00-tests-pytest.png` (38 tests passés) et `00-validateur-public.png` (PASS), avec leurs sorties brutes `tests-pytest.txt` et `validateur-public.txt` ; tableaux de bord pris après une charge à 3 000 évts/s, un pic à 40 000 évts/s et l'envoi des lots fautifs du kit : `01-synthese.png`, `02-war-room.png`, `03-epreuve-A-charge.png`, `04-epreuve-B-ddos.png`, `05-epreuve-C-pirate.png`, `06-epreuve-D-rejeu.png`, `07-epreuve-F-archive.png`, `08-epreuve-G-ethique.png`.
+
 ## Partie 1 — Démarrer le socle
 
 - [ ] `docker compose up -d --pull never` démarre les 12 services, réseau coupé
@@ -109,4 +111,4 @@ Tests cités (38, plateforme en marche) : `python -m pytest tests` dans l'image 
 - [ ] archive décompressée dans un dossier neuf : démarre réseau coupé, `healthy` en moins de 5 min
   > Dossier neuf, réseau non coupé : `healthy` en 42 s. Attention : `remettre.py` enregistre les fichiers en mode 600 ; décompressée avec `unzip` sous Linux, Prometheus et les exporteurs ne lisent plus leur configuration.
 - [x] `README.md` complet, aucun `.env` ni clé privée dans l'archive
-  > README sans marqueur inachevé (préflight) ; `unzip -l HK2026_emsi-prodigies.zip` : 71 fichiers, 0 `.env`, 0 `.pem`, 0 clé privée, 0 `.git`.
+  > README sans marqueur inachevé (préflight) ; `unzip -l HK2026_emsi-prodigies.zip` : 83 fichiers (dont 12 dans `preuves/`), 0 `.env`, 0 `.pem`, 0 clé privée, 0 `.git`.

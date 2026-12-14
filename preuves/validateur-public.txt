@@ -1,0 +1,14 @@
+Rapport: /home/saad/Documents/hackathon ensa/HK2026_emsi-prodigies/PUBLIC_VALIDATION_REPORT.json
+[PASS] required_structure: complet
+[PASS] env_contract: variables absentes: []
+[PASS] no_obvious_secret_files: []
+[PASS] docker_compose_config: 12 services
+[PASS] compose_five_unique_roles: {"warm-n1": ["warm-n1"], "cold-n2": ["cold-n2"], "cold-n3": ["cold-n3"], "hot": ["hot"], "gateway": ["api"]}
+[PASS] compose_published_ports: [('api', '19443', 8080), ('grafana', '19300', 3000)]
+[PASS] live_health: HTTP 200; status=healthy
+[PASS] live_metrics: HTTP 200; absentes=[]
+[PASS] live_metrics_dashboard: HTTP 200; absentes=[]
+[PASS] live_storage_status: HTTP 200; nodes=['n1', 'n2', 'n3']
+[PASS] live_integrity_status: HTTP 200
+
+Résultat public: PASS

@@ -1,0 +1,51 @@
+============================================ test session starts =============================================
+platform linux -- Python 3.12.11, pytest-9.2.0, pluggy-1.7.0 -- /usr/local/bin/python
+rootdir: /srv/api
+plugins: anyio-4.16.0
+collecting ... collected 38 items
+
+tests/test_forensics.py::LiveForensicsTest::test_audit_access_and_chain PASSED                         [  2%]
+tests/test_forensics.py::LiveForensicsTest::test_crypto_erasure PASSED                                 [  5%]
+tests/test_forensics.py::LiveForensicsTest::test_every_query_kind_and_pagination PASSED                [  7%]
+tests/test_forensics.py::LiveForensicsTest::test_masked_result_with_merkle_proof_and_custody PASSED    [ 10%]
+tests/test_forensics.py::LiveForensicsTest::test_mass_export_is_refused PASSED                         [ 13%]
+tests/test_forensics.py::LiveForensicsTest::test_missing_role_case_or_reason_is_403_and_audited 
+tests/test_forensics.py::LiveForensicsTest::test_missing_role_case_or_reason_is_403_and_audited PASSED [ 15%]
+tests/test_forensics.py::LiveForensicsTest::test_one_approval_stays_masked_two_decrypt PASSED          [ 18%]
+tests/test_hklib.py::test_canonicalization PASSED                                                      [ 21%]
+tests/test_hklib.py::test_pow PASSED                                                                   [ 23%]
+tests/test_hklib.py::test_merkle PASSED                                                                [ 26%]
+tests/test_hklib.py::test_custody PASSED                                                               [ 28%]
+tests/test_hklib.py::test_ecdsa PASSED                                                                 [ 31%]
+tests/test_ingest.py::CheckBatchTest::test_clock_tolerance_both_directions PASSED                      [ 34%]
+tests/test_ingest.py::CheckBatchTest::test_each_faulty_batch_gets_its_code 
+tests/test_ingest.py::CheckBatchTest::test_each_faulty_batch_gets_its_code PASSED                      [ 36%]
+tests/test_ingest.py::CheckBatchTest::test_first_failed_check_wins PASSED                              [ 39%]
+tests/test_ingest.py::CheckBatchTest::test_server_difficulty_ignores_client_claim PASSED               [ 42%]
+tests/test_ingest.py::CheckBatchTest::test_structure_variants_422 
+tests/test_ingest.py::CheckBatchTest::test_structure_variants_422 PASSED                               [ 44%]
+tests/test_ingest.py::CheckBatchTest::test_valid_batch_passes PASSED                                   [ 47%]
+tests/test_ingest.py::PowWindowTest::test_threshold_and_sliding PASSED                                 [ 50%]
+tests/test_ingest.py::LiveIngestTest::test_each_rejection_leaves_exactly_one_proof 
+tests/test_ingest.py::LiveIngestTest::test_each_rejection_leaves_exactly_one_proof PASSED              [ 52%]
+tests/test_ingest.py::LiveIngestTest::test_simultaneous_replay_accepts_once PASSED                     [ 55%]
+tests/test_ingest.py::LiveIngestTest::test_valid_then_replay_409 PASSED                                [ 57%]
+tests/test_integrity.py::LiveIntegrityTest::test_deleted_n1_object_is_restored PASSED                  [ 60%]
+tests/test_integrity.py::LiveIntegrityTest::test_one_altered_byte_is_detected_within_15s_and_repaired PASSED [ 63%]
+tests/test_integrity.py::LiveIntegrityTest::test_status_route_and_both_chains PASSED                   [ 65%]
+tests/test_integrity.py::LiveIntegrityTest::test_verify_route_needs_jury_token_and_repairs_at_once PASSED [ 68%]
+tests/test_sanitize.py::MaskSecretsTest::test_benign_text_untouched PASSED                             [ 71%]
+tests/test_sanitize.py::MaskSecretsTest::test_every_secret_is_masked_and_counted 
+tests/test_sanitize.py::MaskSecretsTest::test_every_secret_is_masked_and_counted PASSED                [ 73%]
+tests/test_sanitize.py::MaskSecretsTest::test_several_secrets_in_one_text PASSED                       [ 76%]
+tests/test_sanitize.py::SanitizeBatchTest::test_hmac_pseudonyms_and_received_leaves PASSED             [ 78%]
+tests/test_sanitize.py::SanitizeBatchTest::test_no_personal_value_or_secret_in_clear PASSED            [ 81%]
+tests/test_sanitize.py::SanitizeBatchTest::test_personal_data_sealed_per_subject PASSED                [ 84%]
+tests/test_sanitize.py::SanitizeBatchTest::test_wrapped_key_needs_master_key PASSED                    [ 86%]
+tests/test_storage.py::LiveStorageTest::test_100_parallel_batches_make_one_chain PASSED                [ 89%]
+tests/test_storage.py::LiveStorageTest::test_merkle_and_custody_recomputed_by_hand PASSED              [ 92%]
+tests/test_storage.py::LiveStorageTest::test_secret_batch_is_stored_clean_everywhere PASSED            [ 94%]
+tests/test_storage.py::LiveStorageTest::test_storage_status_follows_schema PASSED                      [ 97%]
+tests/test_storage.py::LiveStorageTest::test_worm_nodes_refuse_delete_of_stored_version PASSED         [100%]
+
+================================== 38 passed, 52 subtests passed in 26.23s ===================================
